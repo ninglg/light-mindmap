@@ -591,7 +591,7 @@ class LightMindMapPlugin extends obsidian.Plugin {
     if (!view || !view.contentEl) return;
     let fab = view.contentEl.querySelector(':scope > .lmm-fab');
     if (fab) return;
-    fab = view.contentEl.createEl('button', { cls: 'lmm-fab', text: 'Light Mindmap' });
+    fab = view.contentEl.createEl('button', { cls: 'lmm-fab', text: 'Mindmap Mode' });
     fab.onclick = () => {
       overlay.classList.remove('lmm-hidden');
       fab.remove();
@@ -807,7 +807,7 @@ class LightMindMapPlugin extends obsidian.Plugin {
     const right = toolbar.createDiv({ cls: 'lmm-toolbar-group' });
     const exportBtn = right.createEl('button', { cls: 'lmm-btn', text: 'Export PNG' });
     exportBtn.onclick = () => this._exportPNG(overlay);
-    const editBtn = right.createEl('button', { cls: 'lmm-btn lmm-btn-ghost', text: 'Edit Markdown' });
+    const editBtn = right.createEl('button', { cls: 'lmm-btn lmm-btn-ghost', text: 'Markdown Mode' });
     editBtn.onclick = () => {
       overlay.classList.add('lmm-hidden');
       this._showRestoreFab(view, overlay);
@@ -956,6 +956,9 @@ class LightMindMapPlugin extends obsidian.Plugin {
     el.addEventListener('dblclick', (e) => {
       e.stopPropagation();
       e.preventDefault();
+      // Reading view is read-only: double-click must not enter edit mode
+      const v = overlay._lmmView;
+      if (v && typeof v.getMode === 'function' && v.getMode() === 'preview') return;
       this._startEdit(overlay, node);
     });
     el.addEventListener('contextmenu', (e) => {

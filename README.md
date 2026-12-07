@@ -128,6 +128,7 @@ Nodes can be edited directly on the canvas — changes are written back to the m
 - Pressing **Enter** on the root node has no effect (no sibling can be added above root).
 - Pressing **Tab** on a collapsed node auto-expands it and adds a new child.
 - Double-clicking or pressing **F2** on a collapsed node auto-expands it and enters edit mode.
+- In Obsidian's **Reading view**, double-clicking a node does not enter edit mode (read-only).
 - Collapsed nodes display a **+** badge after the text. The badge is also rendered in exported PNGs.
 
 ### Right-Click Context Menu
@@ -157,7 +158,7 @@ All per-file display preferences are written to frontmatter and restored on next
 
 ### Toggle Source View
 
-- **Edit Markdown** button in the toolbar hides the mind map and shows a floating **Light Mindmap** button
+- **Markdown Mode** button in the toolbar hides the mind map and shows a floating **Mindmap Mode** button
 - Returning from source view auto-fits the mindmap to the viewport
 - Command palette: **Toggle mindmap / source view**
 - Command palette: **Cycle mindmap layout (balanced / right / left / tree / radial)**
@@ -343,6 +344,7 @@ type: mindmap
 - 在根节点上按 **Enter** 无效（根节点上方无法添加同级节点）。
 - 在已折叠节点上按 **Tab** 会自动展开并添加子节点。
 - 双击或按 **F2** 已折叠节点会自动展开并进入编辑模式。
+- 在 Obsidian 的**阅读视图**下，双击节点不会进入编辑模式（只读）。
 - 已折叠节点的文字后会显示 **+** 标记，导出 PNG 时也会保留该标记。
 
 ### 右键上下文菜单
@@ -372,7 +374,7 @@ type: mindmap
 
 ### 切换源码视图
 
-- 工具栏中的 **Edit Markdown** 按钮可隐藏思维导图并显示浮动的 **Light Mindmap** 按钮
+- 工具栏中的 **Markdown Mode** 按钮可隐藏思维导图并显示浮动的 **Mindmap Mode** 按钮
 - 从源码视图返回时会自动适配导图到视窗
 - 命令面板：**Toggle mindmap / source view**
 - 命令面板：**Cycle mindmap layout (balanced / right / left / tree / radial)**
