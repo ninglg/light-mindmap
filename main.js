@@ -1723,9 +1723,10 @@ class LightMindMapPlugin extends obsidian.Plugin {
   // ────────────────────────────────────────────────────────────────
 
   _measureNodes(node) {
-    const r = node._el.getBoundingClientRect();
-    node.width = Math.max(r.width, 40);
-    node.height = Math.max(r.height, 24);
+    // offsetWidth/Height are layout sizes — immune to canvas zoom and hover
+    // transforms that corrupt getBoundingClientRect() measurements.
+    node.width = Math.max(node._el.offsetWidth, 40);
+    node.height = Math.max(node._el.offsetHeight, 24);
     if (node.collapsed) return;
     for (const c of node.children) this._measureNodes(c);
   }
@@ -2287,6 +2288,29 @@ class LightMindMapPlugin extends obsidian.Plugin {
     return `rgb(${r},${g},${b})`;
   }
 
+  _parseGradientStops(grad) {
+    // Parse a CSS gradient string into color stops, e.g.
+    // 'linear-gradient(135deg, #A, #B 60%, #C)' → [{color, pos}] with pos 0..1
+    const inner = grad.substring(grad.indexOf('(') + 1, grad.lastIndexOf(')'));
+    const stops = [];
+    for (const seg of inner.split(',')) {
+      const s = seg.trim();
+      if (/deg$/i.test(s) || /^to\s/i.test(s)) continue;
+      const cm = s.match(/#[0-9a-fA-F]{6}/);
+      if (!cm) continue;
+      const pm = s.match(/([\d.]+)%\s*$/);
+      stops.push({ color: cm[0], pos: pm ? parseFloat(pm[1]) / 100 : null });
+    }
+    if (stops.length) {
+      if (stops[0].pos === null) stops[0].pos = 0;
+      if (stops[stops.length - 1].pos === null) stops[stops.length - 1].pos = 1;
+      for (let i = 1; i < stops.length - 1; i++) {
+        if (stops[i].pos === null) stops[i].pos = i / (stops.length - 1);
+      }
+    }
+    return stops;
+  }
+
   _roundRect(ctx, x, y, w, h, r) {
     r = Math.min(r, w / 2, h / 2);
     ctx.beginPath();
@@ -2320,7 +2344,9 @@ class LightMindMapPlugin extends obsidian.Plugin {
     };
 
     let tw = measureWithLS(displayText);
-    if (tw > maxW) {
+    // +1px slack: offsetWidth is rounded and canvas metrics differ by
+    // subpixels — don't truncate text that the DOM shows in full.
+    if (tw > maxW + 1) {
       while (displayText.length > 0 && measureWithLS(displayText + '...') > maxW) {
         displayText = displayText.slice(0, -1);
       }
@@ -2343,27 +2369,25 @@ class LightMindMapPlugin extends obsidian.Plugin {
     ctx.restore();
   }
 
-  _drawNodeToCanvas(ctx, node, theme, nodeStyle, scale) {
+  _drawNodeToCanvas(ctx, node, theme, nodeStyle, scale, bgColor, d2BgWeight) {
     const x = node.x * scale;
     const y = node.y * scale;
     const w = node.width * scale;
     const h = node.height * scale;
     const r = 8 * scale;
     const depth = node.depth;
-    const bgColor = theme.bg || '#FFFFFF';
-    const isDark = this._isDarkColor(bgColor);
 
     ctx.save();
 
     // Draw this node
-    this._drawSingleNodeToCanvas(ctx, node, x, y, w, h, r, depth, bgColor, isDark, theme, nodeStyle, scale);
+    this._drawSingleNodeToCanvas(ctx, node, x, y, w, h, r, depth, bgColor, theme, nodeStyle, scale, d2BgWeight);
 
     ctx.restore();
 
     // Recursively draw children
     if (node.collapsed) return;
     for (const child of node.children) {
-      this._drawNodeToCanvas(ctx, child, theme, nodeStyle, scale);
+      this._drawNodeToCanvas(ctx, child, theme, nodeStyle, scale, bgColor, d2BgWeight);
     }
   }
 
@@ -2419,13 +2443,41 @@ class LightMindMapPlugin extends obsidian.Plugin {
     ctx.closePath();
   }
 
-  _drawSingleNodeToCanvas(ctx, node, x, y, w, h, r, depth, bgColor, isDark, theme, nodeStyle, scale) {
+  _drawSingleNodeToCanvas(ctx, node, x, y, w, h, r, depth, bgColor, theme, nodeStyle, scale, d2BgWeight) {
     const isDoodle = nodeStyle === 'doodle';
     const isBorderless = nodeStyle === 'borderless';
     // Use a simple hash of node position for consistent doodle randomness
     const seed = Math.abs(Math.floor(node.x * 100 + node.y * 37 + node.depth * 7));
     const collapsed = node.collapsed && node.children && node.children.length > 0;
     const badgeExtra = collapsed ? 26 * scale : 0;
+    const fg = theme.fg || '#1F2937';
+    const fontBase = '-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif';
+
+    // Mirror the live DOM node's box metrics so text position, available
+    // width, font and border match the rendered mindmap exactly.
+    let padLeft = depth === 0 ? 26 : depth === 1 ? 18 : depth === 2 ? 14 : 12;
+    let padRight = padLeft;
+    let availW = w - padLeft * 2 - badgeExtra;
+    let font = `500 13px ${fontBase}`;
+    let letterSpacing = 0;
+    let bw = depth === 2 ? 2 : 1.5;
+    if (node._el) {
+      const cs = getComputedStyle(node._el);
+      const pl = parseFloat(cs.paddingLeft) || 0;
+      const pr = parseFloat(cs.paddingRight) || 0;
+      const bl = parseFloat(cs.borderLeftWidth) || 0;
+      const br = parseFloat(cs.borderRightWidth) || 0;
+      padLeft = pl + bl;
+      padRight = pr + br;
+      availW = w - (pl + pr + bl + br) * scale - badgeExtra;
+      const fs = (parseFloat(cs.fontSize) || 13) * scale;
+      const family = cs.fontFamily || fontBase;
+      font = `${cs.fontStyle} ${cs.fontWeight} ${fs}px ${family}`;
+      letterSpacing = (parseFloat(cs.letterSpacing) || 0) * scale;
+      if (bl) bw = bl;
+    }
+    const textX = x + padLeft * scale;
+    const textY = y + h / 2;
 
     // Apply rotation for doodle style
     if (isDoodle) {
@@ -2438,22 +2490,17 @@ class LightMindMapPlugin extends obsidian.Plugin {
       ctx.translate(-centerX, -centerY);
     }
 
-    const fontBase = '-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif';
     if (depth === 0) {
-      if (isBorderless) {
-        const rootColor = theme.rootGrad ? (theme.rootGrad.match(/#[0-9a-fA-F]{6}/g) || ['#6366F1'])[0] : '#6366F1';
-        this._drawTextToCanvas(ctx, node.text, x + 26 * scale, y + h / 2, w - 52 * scale - badgeExtra, `700 ${18 * scale}px ${fontBase}`, isDark ? '#E2E8F0' : rootColor, 'left', 0.3 * scale);
-      } else {
-        // Root node: gradient background
-        ctx.shadowColor = 'rgba(0,0,0,0.15)';
-        ctx.shadowBlur = 12 * scale;
-        ctx.shadowOffsetY = 4 * scale;
+      const isVirtual = !!node.isVirtual;
+      if (isVirtual) {
+        // Virtual root keeps its dark gradient regardless of node style (CSS !important)
+        ctx.shadowColor = 'rgba(15, 23, 42, 0.35)';
+        ctx.shadowBlur = 20 * scale;
+        ctx.shadowOffsetY = 6 * scale;
 
         const grad = ctx.createLinearGradient(x, y, x + w, y + h);
-        const rootGrad = theme.rootGrad || 'linear-gradient(135deg, #6366F1, #8B5CF6 60%, #EC4899)';
-        const gradColors = rootGrad.match(/#[0-9a-fA-F]{6}/g) || ['#6366F1', '#EC4899'];
-        grad.addColorStop(0, gradColors[0]);
-        grad.addColorStop(1, gradColors[gradColors.length - 1]);
+        grad.addColorStop(0, '#475569');
+        grad.addColorStop(1, '#1F2937');
 
         if (isDoodle) {
           this._drawDoodleRect(ctx, x, y, w, h, seed);
@@ -2464,16 +2511,40 @@ class LightMindMapPlugin extends obsidian.Plugin {
         ctx.fill();
 
         ctx.shadowColor = 'transparent';
-        this._drawTextToCanvas(ctx, node.text, x + 26 * scale, y + h / 2, w - 52 * scale - badgeExtra, `700 ${18 * scale}px ${fontBase}`, '#FFFFFF', 'left', 0.3 * scale);
+        this._drawTextToCanvas(ctx, node.text, textX, textY, availW, font, isBorderless ? node.color : '#FFFFFF', 'left', letterSpacing);
+      } else if (isBorderless) {
+        this._drawTextToCanvas(ctx, node.text, textX, textY, availW, font, node.color, 'left', letterSpacing);
+      } else {
+        // Root node: gradient background with every stop from the CSS gradient
+        ctx.shadowColor = 'rgba(99, 102, 241, 0.42)';
+        ctx.shadowBlur = 28 * scale;
+        ctx.shadowOffsetY = 8 * scale;
+
+        const grad = ctx.createLinearGradient(x, y, x + w, y + h);
+        const rootGrad = theme.rootGrad || 'linear-gradient(135deg, #6366F1, #8B5CF6 60%, #EC4899)';
+        for (const stop of this._parseGradientStops(rootGrad)) {
+          grad.addColorStop(Math.min(1, Math.max(0, stop.pos)), stop.color);
+        }
+
+        if (isDoodle) {
+          this._drawDoodleRect(ctx, x, y, w, h, seed);
+        } else {
+          this._roundRect(ctx, x, y, w, h, r);
+        }
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        ctx.shadowColor = 'transparent';
+        this._drawTextToCanvas(ctx, node.text, textX, textY, availW, font, '#FFFFFF', 'left', letterSpacing);
       }
     } else if (depth === 1) {
       if (isBorderless) {
-        this._drawTextToCanvas(ctx, node.text, x + 18 * scale, y + h / 2, w - 36 * scale - badgeExtra, `600 ${15 * scale}px ${fontBase}`, isDark ? '#E2E8F0' : node.color);
+        this._drawTextToCanvas(ctx, node.text, textX, textY, availW, font, node.color, 'left', letterSpacing);
       } else {
         // Level 1: solid color background
-        ctx.shadowColor = 'rgba(0,0,0,0.1)';
-        ctx.shadowBlur = 8 * scale;
-        ctx.shadowOffsetY = 2 * scale;
+        ctx.shadowColor = 'rgba(0,0,0,0.18)';
+        ctx.shadowBlur = 16 * scale;
+        ctx.shadowOffsetY = 5 * scale;
 
         if (isDoodle) {
           this._drawDoodleRect(ctx, x, y, w, h, seed);
@@ -2484,56 +2555,56 @@ class LightMindMapPlugin extends obsidian.Plugin {
         ctx.fill();
 
         ctx.shadowColor = 'transparent';
-        this._drawTextToCanvas(ctx, node.text, x + 18 * scale, y + h / 2, w - 36 * scale - badgeExtra, `600 ${15 * scale}px ${fontBase}`, '#FFFFFF');
+        this._drawTextToCanvas(ctx, node.text, textX, textY, availW, font, '#FFFFFF', 'left', letterSpacing);
       }
     } else if (depth === 2) {
       if (isBorderless) {
-        this._drawTextToCanvas(ctx, node.text, x + 14 * scale, y + h / 2, w - 28 * scale - badgeExtra, `600 ${13.5 * scale}px ${fontBase}`, isDark ? '#E2E8F0' : '#1F2937');
+        this._drawTextToCanvas(ctx, node.text, textX, textY, availW, font, fg, 'left', letterSpacing);
       } else {
-        // Level 2: tinted background with colored border
-        ctx.shadowColor = 'rgba(0,0,0,0.06)';
-        ctx.shadowBlur = 4 * scale;
+        // Level 2: tinted background with full-color border (matches CSS)
+        ctx.shadowColor = 'rgba(0,0,0,0.10)';
+        ctx.shadowBlur = 8 * scale;
+        ctx.shadowOffsetY = 2 * scale;
 
         if (isDoodle) {
           this._drawDoodleRect(ctx, x, y, w, h, seed);
         } else {
           this._roundRect(ctx, x, y, w, h, r);
         }
-        ctx.fillStyle = this._mixColors(node.color, bgColor, 0.84);
+        ctx.fillStyle = this._mixColors(node.color, bgColor, d2BgWeight);
         ctx.fill();
 
         ctx.shadowColor = 'transparent';
-        ctx.strokeStyle = this._mixColors(node.color, bgColor, 0.5);
-        ctx.lineWidth = 2 * scale;
+        ctx.strokeStyle = node.color;
+        ctx.lineWidth = bw * scale;
         ctx.stroke();
 
-        this._drawTextToCanvas(ctx, node.text, x + 14 * scale, y + h / 2, w - 28 * scale - badgeExtra, `600 ${13.5 * scale}px ${fontBase}`, isDark ? '#E2E8F0' : '#1F2937');
+        this._drawTextToCanvas(ctx, node.text, textX, textY, availW, font, fg, 'left', letterSpacing);
       }
     } else {
       if (isBorderless) {
-        this._drawTextToCanvas(ctx, node.text, x + 12 * scale, y + h / 2, w - 24 * scale - badgeExtra, `500 ${12.5 * scale}px ${fontBase}`, isDark ? '#E2E8F0' : '#1F2937');
+        this._drawTextToCanvas(ctx, node.text, textX, textY, availW, font, fg, 'left', letterSpacing);
       } else {
-        // Level 3+: subtle border
+        // Level 3+: solid theme background with thin full-color border
         if (isDoodle) {
           this._drawDoodleRect(ctx, x, y, w, h, seed);
         } else {
           this._roundRect(ctx, x, y, w, h, r);
         }
-        ctx.fillStyle = isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.02)';
+        ctx.fillStyle = bgColor;
         ctx.fill();
 
-        ctx.strokeStyle = this._mixColors(node.color, bgColor, 0.6);
-        ctx.lineWidth = 1.5 * scale;
+        ctx.strokeStyle = node.color;
+        ctx.lineWidth = bw * scale;
         ctx.stroke();
 
-        this._drawTextToCanvas(ctx, node.text, x + 12 * scale, y + h / 2, w - 24 * scale - badgeExtra, `500 ${12.5 * scale}px ${fontBase}`, isDark ? '#E2E8F0' : '#1F2937');
+        this._drawTextToCanvas(ctx, node.text, textX, textY, availW, font, fg, 'left', letterSpacing);
       }
     }
 
     // Draw collapse badge
     if (collapsed) {
       const badgeR = 9 * scale;
-      const padRight = depth === 0 ? 26 : depth === 1 ? 18 : depth === 2 ? 14 : 12;
       const badgeCX = x + w - padRight * scale - badgeR;
       const badgeCY = y + h / 2;
 
@@ -2585,6 +2656,7 @@ class LightMindMapPlugin extends obsidian.Plugin {
       }
 
       ctx.save();
+      ctx.globalAlpha = 0.9; // match DOM .lmm-conn opacity
       ctx.strokeStyle = child.color;
       ctx.lineWidth = Math.max(1.5, 4.5 - child.depth * 0.7) * scale;
       ctx.lineCap = 'round';
@@ -2789,8 +2861,12 @@ class LightMindMapPlugin extends obsidian.Plugin {
       // Draw connections
       this._drawConnectionsToCanvas(ctx, tree, layout, lineStyle, scale);
 
-      // Draw nodes
-      this._drawNodeToCanvas(ctx, tree, theme, nodeStyle, scale);
+      // Draw nodes. Level-2 tint follows the DOM: 22% color on dark
+      // backgrounds (dark mindmap theme or dark Obsidian theme), else 16%.
+      const obsidianDark = !!(document.body && document.body.classList &&
+        document.body.classList.contains('theme-dark'));
+      const d2BgWeight = (this._isDarkColor(bgColor) || obsidianDark) ? 0.78 : 0.84;
+      this._drawNodeToCanvas(ctx, tree, theme, nodeStyle, scale, bgColor, d2BgWeight);
 
       // Restore original positions
       for (const { node, x, y } of savedPositions) {
